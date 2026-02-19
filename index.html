@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Virus Hunter: Solar Systems 1-10</title>
+    <style>
+        :root { --neon: #00d4ff; --hazard: #ff0055; }
+        body { margin: 0; background: #000; color: white; font-family: 'Courier New', monospace; overflow: hidden; }
+        canvas { display: block; cursor: crosshair; }
+        
+        .overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 100; }
+        .hidden { display: none !important; }
+        
+        .planet-node { 
+            width: 80px; height: 80px; border: 2px solid #333; border-radius: 50%; 
+            display: inline-flex; align-items: center; justify-content: center; margin: 10px;
+            cursor: pointer; transition: 0.3s; font-size: 11px; font-weight: bold;
+        }
+        .unlocked { border-color: var(--neon); box-shadow: 0 0 15px var(--neon); }
+        
+        .hud { position: absolute; top: 0; width: 100%; display: flex; justify-content: space-between; padding: 20px; box-sizing: border-box; pointer-events: none; z-index: 50; }
+        #hearts { font-size: 24px; color: #ff0055; }
+        #system-indicator { position: absolute; top: 80px; left: 20px; font-size: 14px; color: #666; }
+    </style>
+</head>
+<body>
+
+    <div id="login-screen" class="overlay">
+        <h1>VIRUS HUNTER: SYSTEM ACCESS</h1>
+        <input type="text" id="username" placeholder="NAME..." style="padding:12px; background:#111; color:var(--neon); border:1px solid var(--neon); margin-bottom:15px; width:250px;">
+        <button onclick="login()" style="padding:10px 40px; background:var(--neon); border:none; font-weight:bold; cursor:pointer;">START MISSION</button>
+    </div>
+
+    <div id="map-screen" class="overlay hidden">
+        <h1 id="sys-title">SOLAR SYSTEM 1</h1>
+        <div id="planet-map" style="max-width: 600px; display: flex; flex-wrap: wrap; justify-content: center;"></div>
+        <div style="margin-top: 30px;">CREDITS: <span id="cr-display" style="color:#ffd700">0</span></div>
+    </div>
+
+    <div class="hud hidden" id="game-hud">
+        <div>
+            <div id="hearts">❤️❤️❤️❤️❤️❤️❤️❤️❤️❤️</div>
+            <div id="weapon-info">WEAPON: Standard Bolt</div>
+        </div>
+        <div style="text-align: right;">
+            <div id="loc-name" style="font-size: 30px; color: var(--neon);">SUN</div>
+            <div id="target-count">VIRUSES: 0</div>
+        </div>
+    </div>
+    <div id="system-indicator" class="hidden">SOLAR SYSTEM <span id="sys-num">1</span></div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const PLANET_DATA = [
+    { name: "Sun", color: "#ffff00" },          // Yellow
+    { name: "Mercury", color: "#8c8c8c" },      // Grey
+    { name: "Venus", color: "#e3bb76" },        // Pale Orange
+    { name: "Earth", color: "#2b82c9" },        // Blue/Green Mix
+    { name: "Mars", color: "#ff4500" },         // Red
+    { name: "Asteroid Belt", color: "#666666" },// Grey Belt
+    { name: "Jupiter", color: "#d39c7e" },      // Orange/Red Mix
+    { name: "Saturn", color: "#f4a460" },       // Orange
+    { name: "Uranus", color: "#afeeee" },       // Blue
+    { name: "Neptune", color: "#00ced1" },      // Turquoise
+    { name: "Pluto Base", color: "#ffffff" }    // Final White/Boss
+];
+
+let playerID = "";
+let state = {
+    solarSystem: 1,
+    unlockedIdx: 0,
+    credits: 0
+};
+
+let gameActive = false;
+let hearts = 10;
+let enemies = [];
+let bullets = [];
+let currentPlanetIdx = 0;
+
+// --- SAVE/LOAD ---
+function login() {
+    playerID = document.getElementById('username').value || "Hunter";
+    const saved = localStorage.getItem('VH_SAVE_' + playerID);
+    if(saved) state = JSON.parse(saved);
+    showMap();
+}
+
+function save() {
+    localStorage.setItem('VH_SAVE_' + playerID, JSON.stringify(state));
+}
+
+// --- MAP UI ---
+function showMap() {
+    document.getElementById('login-screen').classList.add('hidden');
+    document.getElementById('map-screen').classList.remove('hidden');
+    document.getElementById('game-hud').classList.add('hidden');
+    document.getElementById('system-indicator').classList.add('hidden');
+    
+    document.getElementById('sys-title').innerText = `SOLAR SYSTEM ${state.solarSystem}`;
+    document.getElementById('cr-display').innerText = state.credits.toLocaleString();
+
+    const mapDiv = document.getElementById('planet-map');
+    mapDiv.innerHTML = "";
+    PLANET_DATA.forEach((p, i) => {
+        const node = document.createElement('div');
+        node.className = `planet-node ${i <= state.unlockedIdx ? 'unlocked' : ''}`;
+        node.style.backgroundColor = i <= state.unlockedIdx ? p.color + "22" : "transparent";
+        node.innerHTML = p.name;
+        if(i <= state.unlockedIdx) node.onclick = () => startLevel(i);
+        mapDiv.appendChild(node);
+    });
+}
+
+// --- GAMEPLAY ---
+function startLevel(idx) {
+    currentPlanetIdx = idx;
+    hearts = 10;
+    enemies = [];
+    bullets = [];
+    gameActive = true;
+    
+    document.getElementById('map-screen').classList.add('hidden');
+    document.getElementById('game-hud').classList.remove('hidden');
+    document.getElementById('system-indicator').classList.remove('hidden');
+    document.getElementById('sys-num').innerText = state.solarSystem;
+    document.getElementById('loc-name').innerText = PLANET_DATA[idx].name;
+    document.getElementById('loc-name').style.color = PLANET_DATA[idx].color;
+    updateHeartsUI();
+
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    spawnEnemies();
+    requestAnimationFrame(update);
+}
+
+function spawnEnemies() {
+    const isPluto = currentPlanetIdx === 10;
+    const count = isPluto ? 1 : 10 + (currentPlanetIdx * 2);
+    
+    for(let i=0; i<count; i++) {
+        setTimeout(() => {
+            if(!gameActive) return;
+            const hp = isPluto ? (state.solarSystem * 100) : (state.solarSystem * 2);
+            enemies.push({
+                x: Math.random() * (canvas.width - 60) + 30,
+                y: -50,
+                r: isPluto ? 100 : 25,
+                hp: hp,
+                maxHp: hp,
+                isBoss: isPluto,
+                speed: 1.2 + (state.solarSystem * 0.4)
+            });
+        }, i * 600);
+    }
+}
+
+function updateHeartsUI() {
+    document.getElementById('hearts').innerText = "❤️".repeat(hearts);
+}
+
+function update() {
+    if(!gameActive) return;
+    
+    // Background is Space
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    // Starfield effect
+    ctx.fillStyle = "#fff";
+    for(let i=0; i<20; i++) { ctx.fillRect(Math.random()*canvas.width, Math.random()*canvas.height, 1, 1); }
+
+    // Draw Player (Fixed Shooter)
+    ctx.fillStyle = "#00d4ff";
+    ctx.beginPath();
+    ctx.moveTo(canvas.width/2, canvas.height - 70);
+    ctx.lineTo(canvas.width/2 - 25, canvas.height - 20);
+    ctx.lineTo(canvas.width/2 + 25, canvas.height - 20);
+    ctx.fill();
+
+    // Bullets (Fixed Shooting Logic)
+    bullets.forEach((b, bi) => {
+        b.y -= 15;
+        ctx.fillStyle = "#fff";
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = "#00d4ff";
+        ctx.fillRect(b.x - 2, b.y, 4, 20);
+        ctx.shadowBlur = 0;
+        if(b.y < 0) bullets.splice(bi, 1);
+    });
+
+    // Enemies
+    enemies.forEach((e, ei) => {
+        e.y += e.speed;
+        
+        // Planet-Themed Viruses
+        ctx.strokeStyle = PLANET_DATA[currentPlanetIdx].color;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.r, 0, Math.PI*2);
+        ctx.stroke();
+
+        // Check Hit
+        bullets.forEach((b, bi) => {
+            if(Math.hypot(b.x - e.x, b.y - e.y) < e.r) {
+                e.hp -= (1 + Math.floor(currentPlanetIdx / 2)); // Stronger weapons as you go
+                bullets.splice(bi, 1);
+                if(e.hp <= 0) {
+                    enemies.splice(ei, 1);
+                    state.credits += e.isBoss ? 1000000 : 100;
+                    if(enemies.length === 0) winLevel();
+                }
+            }
+        });
+
+        // Fail conditions
+        if(e.y > canvas.height) {
+            hearts--;
+            enemies.splice(ei, 1);
+            updateHeartsUI();
+            if(hearts <= 0) failLevel();
+        }
+    });
+
+    document.getElementById('target-count').innerText = `VIRUSES: ${enemies.length}`;
+    requestAnimationFrame(update);
+}
+
+function winLevel() {
+    gameActive = false;
+    if(currentPlanetIdx === state.unlockedIdx) state.unlockedIdx++;
+    
+    if(state.unlockedIdx > 10) {
+        state.solarSystem++;
+        state.unlockedIdx = 0;
+        alert(`SOLAR SYSTEM ${state.solarSystem - 1} PURGED! Advanced to System ${state.solarSystem}`);
+    }
+    
+    save();
+    showMap();
+}
+
+function failLevel() {
+    gameActive = false;
+    alert("SYSTEM BREACHED! Restarting Planet...");
+    showMap();
+}
+
+// FIXED SHOOTING TRIGGER
+window.addEventListener('mousedown', (e) => {
+    if(!gameActive) return;
+    
+    // Weapon Upgrade: More bullets based on planet
+    const weaponCount = 1 + Math.floor(currentPlanetIdx / 3);
+    for(let i=0; i < weaponCount; i++) {
+        const offset = (i - (weaponCount-1)/2) * 20;
+        bullets.push({ x: (canvas.width / 2) + offset, y: canvas.height - 70 });
+    }
+});
+</script>
+</body>
+</html>
